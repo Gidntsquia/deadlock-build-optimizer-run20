@@ -121,3 +121,5 @@ h1, h2, h3, h4, p { margin: 0; }
 .hero-tile { min-height: 84px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 6px 2px; background: var(--card2); border: 1px solid var(--line); border-radius: 10px; font-size: 11px; text-align: center; overflow-wrap: anywhere; }
 .hero-tile img { border-radius: 50%; object-fit: cover; }
 .hero-tile.current { border-color: var(--accent); }
+.vtable tr.current td { background: rgba(88, 180, 207, 0.18); }
+.vtable small { color: var(--dim); font-weight: normal; }

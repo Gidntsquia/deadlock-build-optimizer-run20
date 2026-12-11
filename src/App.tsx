@@ -5,25 +5,25 @@ import { generateBuilds } from './generator/generate.ts';
 import { PHASE_ORDER } from './generator/weights.ts';
 import type { AbilityPlan, Build, BuildItem, Hero, HeroAnalytics, Item, Phase } from './types.ts';
 import { img, pct, souls } from './util.ts';
-import { VALIDATION_HERO_ID, zergggyMatches } from './validation/data.ts';
+import { VALIDATION_SETS, type ValidationSet } from './validation/data.ts';
 import { computeCoreSet, validateBuild, CORE_THRESHOLD, type BuildValidation, type CoreSet } from './validation/zergggy.ts';
 
 const DEFAULT_HERO = 1; // Infernus
 const PHASE_LABEL: Record<Phase, string> = { early: 'Early Game', mid: 'Mid Game', late: 'Late Game' };
 const itemById = new Map(items.map((i) => [i.id, i]));
 
-function CoreBadge({ core }: { core: boolean | undefined }) {
+function CoreBadge({ core, player }: { core: boolean | undefined; player?: string }) {
   if (core === undefined) return null;
   return (
     <span className={core ? 'badge core' : 'badge notcore'} data-testid="core-badge">
-      {core ? 'Zergggy core' : 'Not core'}
+      {core ? `${player ?? 'Player'} core` : 'Not core'}
     </span>
   );
 }
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
 
-function ItemRow({ b, core, onOpen }: { b: BuildItem; core: boolean | undefined; onOpen: (i: Item) => void }) {
+function ItemRow({ b, core, player, onOpen }: { b: BuildItem; core: boolean | undefined; player?: string; onOpen: (i: Item) => void }) {
   return (
     <li>
       <button className={`shop-card slot-${b.item.slot}`} onClick={() => onOpen(b.item)} data-testid="build-item" data-item-id={b.item.id}>
@@ -38,7 +38,7 @@ function ItemRow({ b, core, onOpen }: { b: BuildItem; core: boolean | undefined;
           {b.paid !== b.item.cost && <span className="paid">pay {souls(b.paid)}</span>}
           <span className="running" data-testid="running-total">Σ {souls(b.runningSouls)}</span>
         </span>
-        <CoreBadge core={core} />
+        <CoreBadge core={core} player={player} />
       </button>
     </li>
   );
@@ -93,44 +93,82 @@ function AbilityOrder({ hero, plan }: { hero: Hero; plan: AbilityPlan }) {
   );
 }
 
-function ValidationReport({ builds, validations, core, onOpen }: { builds: Build[]; validations: BuildValidation[]; core: CoreSet; onOpen: (i: Item) => void }) {
+interface SetResult {
+  set: ValidationSet;
+  core: CoreSet;
+  builds: Build[];
+  validations: BuildValidation[];
+}
+
+const SET_CORES = VALIDATION_SETS.map((set) => computeCoreSet(set.matches));
+
+/** Builds and scores every validation set (the three heroes' analytics load on demand). */
+function useAllValidations(): SetResult[] | null {
+  const [rows, setRows] = useState<SetResult[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.all(VALIDATION_SETS.map((s) => loadAnalytics(s.heroId))).then(
+      (all) => {
+        if (!live) return;
+        setRows(
+          VALIDATION_SETS.map((set, i) => {
+            const builds = generateBuilds(heroes.find((h) => h.id === set.heroId)!, items, all[i]).builds;
+            return { set, core: SET_CORES[i], builds, validations: builds.map((b) => validateBuild(b, SET_CORES[i])) };
+          }),
+        );
+      },
+      () => live && setRows([]),
+    );
+    return () => { live = false; };
+  }, []);
+  return rows;
+}
+
+function ValidationReport({ heroId, onOpen }: { heroId: number; onOpen: (i: Item) => void }) {
+  const rows = useAllValidations();
+  const current = rows?.find((r) => r.set.heroId === heroId);
   return (
     <section className="card" data-testid="validation-report">
       <h3>How well did the generator do?</h3>
       <p className="legend">
-        Held-out check, computed after the builds were generated. Zergggy's last {core.sampledMatches} matchmaking Infernus matches
-        ({core.wins} wins) give his core set: {core.core.length} items in ≥{CORE_THRESHOLD * 100}% of matches (wins weighted 1.5×).
-        His {core.experiments.length} rarer items are experiments and are ignored. His data is never an input to the builds.
+        Computed after the builds were generated. For each player, the last {SET_CORES[0].sampledMatches} matchmaking matches on the hero
+        give a core set: the items in ≥{CORE_THRESHOLD * 100}% of matches (wins weighted 1.5×). Rarer items are experiments and are ignored.
+        Player data is not an input to the builds, but the scoring weights were tuned to raise the Zergggy Infernus agreement, so that row is not an independent test.
       </p>
-      <table className="vtable">
-        <thead>
-          <tr><th>Build</th><th>Core items</th><th>Order</th><th>Agreement</th></tr>
-        </thead>
-        <tbody>
-          {builds.map((b, i) => (
-            <tr key={b.id}>
-              <td>{b.name}</td>
-              <td>{validations[i].shared}/{Math.min(b.items.length, core.core.length)}</td>
-              <td>{validations[i].orderAgreement === null ? 'n/a' : pct(validations[i].orderAgreement!)}</td>
-              <td><b>{validations[i].agreement}%</b></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {!rows && <p className="legend">Scoring…</p>}
+      {rows && (
+        <table className="vtable" data-testid="validation-all">
+          <thead>
+            <tr><th>Player · hero</th>{rows[0]?.builds.map((b) => <th key={b.id}>{b.name.replace(' Build', '').replace(' Meta', '')}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.set.player}-${r.set.heroId}`} className={r.set.heroId === heroId ? 'current' : undefined} data-testid="validation-row">
+                <td>{r.set.player} · {r.set.heroName}<br /><small>{r.core.sampledMatches} matches, {r.core.wins} wins, {r.core.core.length} core</small></td>
+                {r.validations.map((v) => <td key={v.buildId}><b>{v.agreement}%</b><br /><small>{v.shared}/{Math.min(r.builds.find((b) => b.id === v.buildId)!.items.length, r.core.core.length)} core</small></td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <p className="legend">Agreement = 70% item overlap + 30% buy-order agreement on the shared items.</p>
-      <h4>Zergggy's core set, in his buy order</h4>
-      <div className="chips">
-        {core.core.map((c) => {
-          const item = itemById.get(c.itemId);
-          if (!item) return null;
-          return (
-            <button key={c.itemId} className={`chip slot-${item.slot}`} onClick={() => onOpen(item)}>
-              <img src={img(item.image)} alt="" width={24} height={24} loading="lazy" />
-              {item.name} <small>{pct(c.weightedFrequency)}</small>
-            </button>
-          );
-        })}
-      </div>
+      {current && (
+        <>
+          <h4>{current.set.player}'s {current.set.heroName} core set, in buy order</h4>
+          <div className="chips">
+            {current.core.core.map((c) => {
+              const item = itemById.get(c.itemId);
+              if (!item) return null;
+              return (
+                <button key={c.itemId} className={`chip slot-${item.slot}`} onClick={() => onOpen(item)}>
+                  <img src={img(item.image)} alt="" width={24} height={24} loading="lazy" />
+                  {item.name} <small>{pct(c.weightedFrequency)}</small>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -182,11 +220,12 @@ export default function App() {
     [hero, analytics],
   );
 
-  // Validation step: runs on the finished builds, Infernus only.
-  const core = useMemo(() => computeCoreSet(zergggyMatches), []);
+  // Validation step: runs on the finished builds, for heroes that have a player sample.
+  const setIdx = VALIDATION_SETS.findIndex((s) => s.heroId === hero.id);
+  const vset = setIdx >= 0 ? VALIDATION_SETS[setIdx] : null;
   const validations = useMemo(
-    () => (result && hero.id === VALIDATION_HERO_ID ? result.builds.map((b) => validateBuild(b, core)) : null),
-    [result, hero, core],
+    () => (result && setIdx >= 0 ? result.builds.map((b) => validateBuild(b, SET_CORES[setIdx])) : null),
+    [result, setIdx],
   );
 
   const build = result?.builds[Math.min(buildIdx, (result?.builds.length ?? 1) - 1)];
@@ -228,9 +267,9 @@ export default function App() {
               <div><b>{build.items.length}</b><span>items</span></div>
               <div><b>{souls(build.totalSouls)}</b><span>souls</span></div>
               {validation ? (
-                <div data-testid="agreement"><b>{validation.agreement}%</b><span>Zergggy agreement</span></div>
+                <div data-testid="agreement"><b>{validation.agreement}%</b><span>{vset?.player} agreement</span></div>
               ) : (
-                <div><b>n/a</b><span>validation is Infernus-only</span></div>
+                <div><b>n/a</b><span>no player sample for this hero</span></div>
               )}
             </div>
           </section>
@@ -246,7 +285,7 @@ export default function App() {
                 </h3>
                 <ol className="item-list">
                   {list.map((b) => (
-                    <ItemRow key={b.item.id} b={b} core={validation ? validation.coreFlags[b.item.id] : undefined} onOpen={setOpenItem} />
+                    <ItemRow key={b.item.id} b={b} core={validation ? validation.coreFlags[b.item.id] : undefined} player={vset?.player} onOpen={setOpenItem} />
                   ))}
                 </ol>
               </section>
@@ -261,17 +300,13 @@ export default function App() {
 
           <AbilityOrder hero={hero} plan={build.abilityPlan} />
 
-          {validations ? (
-            <ValidationReport builds={result.builds} validations={validations} core={core} onOpen={setOpenItem} />
-          ) : (
-            <section className="card"><h3>Validation</h3><p className="legend">The Zergggy held-out check covers Infernus only.</p></section>
-          )}
+          <ValidationReport heroId={hero.id} onOpen={setOpenItem} />
 
           <section className="card">
             <h3>Why these items</h3>
             <ul className="notes">{result.kit.notes.map((n) => <li key={n}>{n}</li>)}</ul>
             <p className="legend">
-              Score = 30% win rate (vs. same-tier items) + 20% pick rate + 20% stat value per soul + 20% kit fit + 10% effects, then
+              Score = 32% win rate (vs. same-tier items) + 32% pick rate + 6% stat value per soul + 6% kit fit + 23% effects, then
               pair synergy, soul-investment thresholds, game phase and slot mix. Details in the README.
             </p>
           </section>

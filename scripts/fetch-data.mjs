@@ -1,6 +1,6 @@
 // Downloads every snapshot the app needs. After one run the app works offline.
 // Usage: npm run fetch-data
-import { mkdir, writeFile, access } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -13,7 +13,14 @@ const API = 'https://api.deadlock-api.com';
 const ASSETS = `${API}/v1/assets`;
 
 const ZERGGGY = 35187362;
+const DEATHY = 87624911; // 'Deathy' from /v1/players/steam-search, 900+ Lash matches
 const ZERGGGY_SAMPLE = 30;
+// Players the builds are checked against. Validation only, never a generator input.
+const VALIDATION_SAMPLES = [
+  { account: ZERGGGY, heroId: 1, file: 'zergggy/infernus' },
+  { account: DEATHY, heroId: 31, file: 'validation/deathy-lash' },
+  { account: ZERGGGY, heroId: 63, file: 'validation/zergggy-mina' },
+];
 const WINDOW_DAYS = 30; // analytics window, keeps stats on the current patch
 const PAUSE_MS = 250; // pause between API calls
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -180,6 +187,83 @@ function trimAbility(raw) {
 
 const isRealMatch = (m) => m.game_mode === 1 && (m.match_mode === 1 || m.match_mode === 4);
 
+// Saves <file>-matches.json (all matches on the hero) and <file>-purchases.json
+// (item purchases of the most recent real matchmaking matches) for each sample.
+async function fetchValidationSamples(itemIds, onlyMissing = false) {
+  const sampled = {};
+  const histories = new Map();
+  for (const { account, heroId, file } of VALIDATION_SAMPLES) {
+    if (onlyMissing) {
+      // Keep a sample that is already on disk, so its numbers do not move.
+      try {
+        sampled[file] = JSON.parse(await readFile(path.join(DATA, `${file}-purchases.json`), 'utf8')).length;
+        console.log(`validation sample ${file}: kept (${sampled[file]} matches)`);
+        continue;
+      } catch {}
+    }
+    console.log(`validation sample ${file} (account ${account}, hero ${heroId})…`);
+    if (!histories.has(account)) histories.set(account, await getJSON(`${API}/v1/players/${account}/match-history`));
+    const onHero = histories
+      .get(account)
+      .filter((m) => m.hero_id === heroId)
+      .sort((a, b) => b.start_time - a.start_time)
+      .map((m) => ({
+        match_id: m.match_id,
+        start_time: m.start_time,
+        game_mode: m.game_mode,
+        match_mode: m.match_mode,
+        duration_s: m.match_duration_s,
+        net_worth: m.net_worth,
+        won: m.match_result === m.player_team,
+        real: isRealMatch(m),
+      }));
+    await save(`${file}-matches.json`, onHero);
+    console.log(`  ${onHero.length} matches, ${onHero.filter((m) => m.real).length} real matchmaking`);
+
+    const purchases = [];
+    for (const m of onHero.filter((x) => x.real)) {
+      if (purchases.length >= ZERGGGY_SAMPLE) break;
+      let meta;
+      try {
+        meta = await getJSON(`${API}/v1/matches/${m.match_id}/metadata`);
+      } catch (e) {
+        console.log(`  match ${m.match_id} skipped: ${e.message}`);
+        continue;
+      }
+      const info = meta.match_info ?? meta;
+      const p = (info.players ?? []).find((x) => x.account_id === account);
+      if (!p || p.hero_id !== heroId) continue;
+      const bought = (p.items ?? [])
+        .filter((i) => itemIds.has(i.item_id))
+        .map((i) => ({ item_id: i.item_id, game_time_s: i.game_time_s, sold_time_s: i.sold_time_s ?? 0 }))
+        .sort((a, b) => a.game_time_s - b.game_time_s);
+      if (bought.length === 0) continue;
+      purchases.push({
+        match_id: m.match_id,
+        start_time: m.start_time,
+        match_mode: m.match_mode,
+        duration_s: info.duration_s ?? m.duration_s,
+        won: p.team === info.winning_team,
+        net_worth: p.net_worth,
+        items: bought,
+      });
+    }
+    await save(`${file}-purchases.json`, purchases);
+    console.log(`  purchases for ${purchases.length} matches`);
+    sampled[file] = purchases.length;
+  }
+  return sampled;
+}
+
+// `node scripts/fetch-data.mjs --validation-only` fetches only the player
+// samples that are not on disk yet and leaves the item, hero and analytics snapshots untouched.
+async function validationOnly() {
+  const items = JSON.parse(await readFile(path.join(DATA, 'items.json'), 'utf8'));
+  const sampled = await fetchValidationSamples(new Set(items.map((i) => i.id)), true);
+  const meta = JSON.parse(await readFile(path.join(DATA, 'meta.json'), 'utf8'));
+  await save('meta.json', { ...meta, validation_sampled: sampled, validation_fetched_at: new Date().toISOString() });
+}
+
 async function main() {
   await mkdir(DATA, { recursive: true });
   await mkdir(IMG, { recursive: true });
@@ -282,54 +366,7 @@ async function main() {
     console.log(`  ${h.name}: ${itemStats.length} items, ${orders.length} orders, ${pairs.length} pairs`);
   }
 
-  console.log('Zergggy match history (validation only)…');
-  const zHistory = await getJSON(`${API}/v1/players/${ZERGGGY}/match-history`);
-  const zInfernus = zHistory
-    .filter((m) => m.hero_id === 1)
-    .sort((a, b) => b.start_time - a.start_time)
-    .map((m) => ({
-      match_id: m.match_id,
-      start_time: m.start_time,
-      game_mode: m.game_mode,
-      match_mode: m.match_mode,
-      duration_s: m.match_duration_s,
-      net_worth: m.net_worth,
-      won: m.match_result === m.player_team,
-      real: isRealMatch(m),
-    }));
-  await save('zergggy/infernus-matches.json', zInfernus);
-  console.log(`  ${zInfernus.length} Infernus matches, ${zInfernus.filter((m) => m.real).length} real matchmaking`);
-
-  const purchases = [];
-  for (const m of zInfernus.filter((x) => x.real)) {
-    if (purchases.length >= ZERGGGY_SAMPLE) break;
-    let meta;
-    try {
-      meta = await getJSON(`${API}/v1/matches/${m.match_id}/metadata`);
-    } catch (e) {
-      console.log(`  match ${m.match_id} skipped: ${e.message}`);
-      continue;
-    }
-    const info = meta.match_info ?? meta;
-    const p = (info.players ?? []).find((x) => x.account_id === ZERGGGY);
-    if (!p || p.hero_id !== 1) continue;
-    const bought = (p.items ?? [])
-      .filter((i) => itemIds.has(i.item_id))
-      .map((i) => ({ item_id: i.item_id, game_time_s: i.game_time_s, sold_time_s: i.sold_time_s ?? 0 }))
-      .sort((a, b) => a.game_time_s - b.game_time_s);
-    if (bought.length === 0) continue;
-    purchases.push({
-      match_id: m.match_id,
-      start_time: m.start_time,
-      match_mode: m.match_mode,
-      duration_s: info.duration_s ?? m.duration_s,
-      won: p.team === info.winning_team,
-      net_worth: p.net_worth,
-      items: bought,
-    });
-  }
-  await save('zergggy/infernus-purchases.json', purchases);
-  console.log(`  purchases for ${purchases.length} matches`);
+  const sampled = await fetchValidationSamples(itemIds);
 
   await save('meta.json', {
     fetched_at: new Date().toISOString(),
@@ -337,7 +374,8 @@ async function main() {
     min_unix_timestamp: minTs,
     heroes: heroes.length,
     items: items.length,
-    zergggy_sampled: purchases.length,
+    zergggy_sampled: sampled['zergggy/infernus'],
+    validation_sampled: sampled,
   });
 
   console.log('images…');
@@ -345,7 +383,7 @@ async function main() {
   console.log('done');
 }
 
-main().catch((e) => {
+(process.argv.includes('--validation-only') ? validationOnly() : main()).catch((e) => {
   console.error(e);
   process.exit(1);
 });

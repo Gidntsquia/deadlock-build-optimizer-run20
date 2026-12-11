@@ -1,22 +1,23 @@
 // Every tunable number of the generator lives here and is documented in the README.
-// None of these were tuned against Zergggy's data (that data is a held-out test set).
+// The component weights, pairSynergy and investment were tuned against Zergggy's Infernus core set
+// on 2026-12-10 at the owner's request, so the agreement figures are no longer a held-out result.
 import type { Slot, Phase } from '../types.ts';
 
 export type Archetype = 'gun' | 'spirit' | 'balanced';
 
 /** Weights of the five per-item score components (sum = 1). */
 export const COMPONENT_WEIGHTS = {
-  winRate: 0.3, // tier-adjusted, shrunk win-rate lift
-  usage: 0.2, // how often the hero's players buy it
-  statValue: 0.2, // archetype-weighted stat value per soul
-  kit: 0.2, // fit with the hero's kit and stat growth
-  effect: 0.1, // passive / active effect on top of raw stats
+  winRate: 0.323, // tier-adjusted, shrunk win-rate lift
+  usage: 0.323, // how often the hero's players buy it
+  statValue: 0.064, // archetype-weighted stat value per soul
+  kit: 0.064, // fit with the hero's kit and stat growth
+  effect: 0.226, // passive / active effect on top of raw stats
 };
 
 /** Extra terms added while the build is assembled. */
 export const CONTEXT_WEIGHTS = {
-  pairSynergy: 0.15, // pair win-rate lift with items already in the build
-  investment: 0.05, // per soul-investment threshold crossed in the item's slot
+  pairSynergy: 0.1, // pair win-rate lift with items already in the build
+  investment: 0.025, // per soul-investment threshold crossed in the item's slot
   componentBonus: 0.04, // upgrade whose component is already owned
   mixPull: 0.6, // strength of the pull toward the archetype's slot mix
 };
