@@ -25,13 +25,12 @@ and all item, hero and ability images are local files.
 | `src/generator/` | Build generator: `generate.ts` (scoring + assembly), `kit.ts` (hero kit profile), `abilities.ts` (level-up order), `weights.ts` (every number). |
 | `src/data/aggregate.ts` | Loads the item catalog, heroes and per-hero aggregate analytics. |
 | `src/validation/` | Held-out Zergggy validation. `data.ts` is the only file that loads his snapshot. |
-| `src/personal.ts` | Personalization from the user's match history. |
 | `src/App.tsx`, `src/components/ItemSheet.tsx` | UI. |
 
 Snapshots: `data/items.json` (250 items), `data/heroes.json` (42 active heroes
 with their 4 abilities), `data/analytics/<hero_id>.json` (item-stats,
 ability-order-stats, item pair stats), `data/zergggy/infernus-matches.json`,
-`data/zergggy/infernus-purchases.json`, `data/user.json`, `data/meta.json`.
+`data/zergggy/infernus-purchases.json`, `data/meta.json`.
 
 ## Scoring function
 
@@ -44,7 +43,7 @@ Inputs, per hero:
 - **Assets**: item cost, tier, slot, stat properties, passive/active sections,
   component items; hero weapon stats, per-level growth, soul-investment
   thresholds (`cost_bonuses`) and the 4 abilities with their spirit scaling.
-- **Option** `lateSlots` (3 to 5, default 4) from the personalization step.
+- **Option** `lateSlots` (3 to 5, default 4) (the app uses the default).
 
 Candidates are shopable items with at least 2% as many matches as the hero's
 most bought item. Each candidate gets five component scores between 0 and 1:
@@ -122,11 +121,9 @@ Result on the 2026-12-10 snapshot: Gun 59.3%, Spirit 58.0%, Balanced 65.7%.
 
 ## Personalization
 
-`data/user.json` holds the standard-mode matches of account `267836488`. The
-median length of the last 200 sets the number of late-game items: under 28 min
-→ 3, over 36 min → 5, otherwise 4. The app shows the median, the resulting
-choice and the user's record on the selected hero, with a switch to turn it off.
-On the current snapshot the median is 34.8 min, so the build keeps 4 late items.
+Removed at the owner's request after the first build. The app no longer reads
+or ships a personal match history; the spec's personalization requirement is
+therefore not met. The generator keeps its `lateSlots` option (default 4).
 
 ## Judgment calls
 
@@ -157,8 +154,7 @@ On the current snapshot the median is 34.8 min, so the build keeps 4 late items.
    was made after I had seen the first validation output, so it is not a blind
    choice; no other weight was changed after validation was first run.
 10. **Validation and badges are Infernus-only**; other heroes show "n/a".
-11. **Personalization passes one number** (`lateSlots`) into the generator.
-    It is the user's own history, not Zergggy's.
+11. **Personalization was removed** on request (see above).
 12. **Ability order is the same for the Gun and Spirit builds** when one
     sequence has the best win rate; the aggregate endpoint has no per-archetype split.
 13. **Stat soul values** in `STAT_VALUES` are my estimates from shop prices of

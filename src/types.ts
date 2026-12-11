@@ -157,7 +157,7 @@ export interface KitProfile {
 }
 
 export interface GeneratorOptions {
-  /** Number of late-game items (3-5). Set by the personalization step. */
+  /** Number of late-game items (3-5). */
   lateSlots?: number;
 }
 
@@ -175,10 +175,4 @@ export interface ZergggyMatch {
   won: boolean;
   net_worth: number;
   items: { item_id: number; game_time_s: number; sold_time_s: number }[];
-}
-
-export interface UserSnapshot {
-  account_id: number;
-  total_matches: number;
-  matches: [number, number, number, number][]; // [hero_id, duration_s, won, start_time]
 }

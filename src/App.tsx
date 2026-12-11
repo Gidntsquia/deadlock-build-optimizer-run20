@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import userJson from '../data/user.json';
 import { ItemSheet } from './components/ItemSheet.tsx';
 import { heroes, items, loadAnalytics, meta } from './data/aggregate.ts';
 import { generateBuilds } from './generator/generate.ts';
 import { PHASE_ORDER } from './generator/weights.ts';
-import { personalInsight } from './personal.ts';
-import type { AbilityPlan, Build, BuildItem, Hero, HeroAnalytics, Item, Phase, UserSnapshot } from './types.ts';
+import type { AbilityPlan, Build, BuildItem, Hero, HeroAnalytics, Item, Phase } from './types.ts';
 import { img, pct, souls } from './util.ts';
 import { VALIDATION_HERO_ID, zergggyMatches } from './validation/data.ts';
 import { computeCoreSet, validateBuild, CORE_THRESHOLD, type BuildValidation, type CoreSet } from './validation/zergggy.ts';
 
-const user = userJson as unknown as UserSnapshot;
 const DEFAULT_HERO = 1; // Infernus
 const PHASE_LABEL: Record<Phase, string> = { early: 'Early Game', mid: 'Mid Game', late: 'Late Game' };
 const itemById = new Map(items.map((i) => [i.id, i]));
@@ -166,7 +163,6 @@ export default function App() {
   const [buildIdx, setBuildIdx] = useState(0);
   const [openItem, setOpenItem] = useState<Item | null>(null);
   const [picking, setPicking] = useState(false);
-  const [personalize, setPersonalize] = useState(true);
 
   const hero = heroes.find((h) => h.id === heroId)!;
 
@@ -181,10 +177,9 @@ export default function App() {
     return () => { live = false; };
   }, [heroId]);
 
-  const insight = useMemo(() => personalInsight(user, hero.id, hero.name), [hero]);
   const result = useMemo(
-    () => (analytics && analytics.hero_id === hero.id ? generateBuilds(hero, items, analytics, { lateSlots: personalize ? insight?.lateSlots : undefined }) : null),
-    [hero, analytics, personalize, insight],
+    () => (analytics && analytics.hero_id === hero.id ? generateBuilds(hero, items, analytics) : null),
+    [hero, analytics],
   );
 
   // Validation step: runs on the finished builds, Infernus only.
@@ -263,16 +258,6 @@ export default function App() {
           </p>
 
           </div>
-
-          {insight && (
-            <section className="card insight" data-testid="insight">
-              <label className="toggle">
-                <input type="checkbox" checked={personalize} onChange={(e) => setPersonalize(e.target.checked)} />
-                <span>Fit to my match length</span>
-              </label>
-              <p>{insight.text}{!personalize && ' (Off: using the standard 4 late-game items.)'}</p>
-            </section>
-          )}
 
           <AbilityOrder hero={hero} plan={build.abilityPlan} />
 

@@ -13,7 +13,6 @@ const API = 'https://api.deadlock-api.com';
 const ASSETS = `${API}/v1/assets`;
 
 const ZERGGGY = 35187362;
-const USER = 267836488;
 const ZERGGGY_SAMPLE = 30;
 const WINDOW_DAYS = 30; // analytics window, keeps stats on the current patch
 const PAUSE_MS = 250; // pause between API calls
@@ -331,17 +330,6 @@ async function main() {
   }
   await save('zergggy/infernus-purchases.json', purchases);
   console.log(`  purchases for ${purchases.length} matches`);
-
-  console.log('user match history (personalization)…');
-  const uHistory = await getJSON(`${API}/v1/players/${USER}/match-history`);
-  const uReal = uHistory.filter(isRealMatch).sort((a, b) => b.start_time - a.start_time);
-  await save('user.json', {
-    account_id: USER,
-    total_matches: uHistory.length,
-    // standard-mode matches as [hero_id, duration_s, won(1/0), start_time]
-    matches: uReal.map((m) => [m.hero_id, m.match_duration_s, m.match_result === m.player_team ? 1 : 0, m.start_time]),
-  });
-  console.log(`  ${uReal.length} standard-mode matches`);
 
   await save('meta.json', {
     fetched_at: new Date().toISOString(),
